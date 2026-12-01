@@ -16,13 +16,23 @@ import com.example.lma.ui.details.CaseDetailsScreen
 import com.example.lma.ui.submit.SubmitCaseScreen
 import com.example.lma.ui.watchlist.WatchlistScreen
 import com.example.lma.viewmodel.ArchiveViewModel
+import androidx.compose.runtime.remember
+import com.example.lma.data.ArchiveRepository
+import com.example.lma.data.remote.RetrofitClient
+import com.example.lma.viewmodel.ArchiveViewModelFactory
 
 @Composable
 fun AppNavigation() {
 
     val navController = rememberNavController()
 
-    val archiveViewModel: ArchiveViewModel = viewModel()
+    val archiveRepository = remember {
+        ArchiveRepository(RetrofitClient.api)
+    }
+
+    val archiveViewModel: ArchiveViewModel = viewModel(
+        factory = ArchiveViewModelFactory(archiveRepository)
+    )
 
     Box(
         modifier = Modifier.fillMaxSize()

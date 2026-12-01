@@ -13,9 +13,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lma.viewmodel.ArchiveViewModel
 import com.example.lma.ui.components.StatusChip
+import com.example.lma.model.RecoveryStatus
 import java.text.DateFormat
 import java.util.Date
 
@@ -58,6 +59,10 @@ fun CaseDetailsScreen(
 
     var showDeleteDialog by remember {
         mutableStateOf(false)
+    }
+
+    var pendingStatus by remember {
+        mutableStateOf<RecoveryStatus?>(null)
     }
 
     var statusNote by remember {
@@ -194,12 +199,7 @@ fun CaseDetailsScreen(
                                 Text(status.displayName)
                             },
                             onClick = {
-                                viewModel.updateRecoveryStatus(
-                                    id = caseId,
-                                    status = status,
-                                    note = statusNote.trim()
-                                )
-
+                                pendingStatus = status
                                 statusNote = ""
                                 statusMenuExpanded = false
                             }
@@ -207,22 +207,6 @@ fun CaseDetailsScreen(
                     }
             }
         }
-
-        OutlinedTextField(
-            value = statusNote,
-            onValueChange = {
-                statusNote = it
-            },
-            modifier = Modifier.fillMaxWidth(),
-            label = {
-                Text("Status Change Note (Optional)")
-            },
-            placeholder = {
-                Text("What was discovered?")
-            },
-            minLines = 2,
-            maxLines = 4
-        )
 
         Text(
             text = "Recovery History",
@@ -270,7 +254,7 @@ fun CaseDetailsScreen(
                             )
                         }
 
-                        if (event.note.isNotBlank()) {
+                        if (!event.note.isNullOrBlank()) {
                             Text(
                                 text = event.note,
                                 style = MaterialTheme.typography.bodyMedium
@@ -316,6 +300,73 @@ fun CaseDetailsScreen(
         ) {
             Text("Back")
         }
+    }
+
+    if (pendingStatus != null) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingStatus = null
+                statusNote = ""
+            },
+            title = {
+                Text("Confirm Status Update")
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Change recovery status to " +
+                                "${pendingStatus!!.displayName}?"
+                    )
+
+                    OutlinedTextField(
+                        value = statusNote,
+                        onValueChange = {
+                            statusNote = it
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = {
+                            Text("Recovery Note (Optional)")
+                        },
+                        placeholder = {
+                            Text("What was discovered?")
+                        },
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selectedStatus = pendingStatus
+                            ?: return@TextButton
+
+                        viewModel.updateRecoveryStatus(
+                            id = caseId,
+                            status = selectedStatus,
+                            note = statusNote.trim()
+                        )
+
+                        pendingStatus = null
+                        statusNote = ""
+                    }
+                ) {
+                    Text("Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingStatus = null
+                        statusNote = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showDeleteDialog) {

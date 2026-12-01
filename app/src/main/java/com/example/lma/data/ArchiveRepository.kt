@@ -1,42 +1,95 @@
 package com.example.lma.data
 
-import androidx.room.withTransaction
+import com.example.lma.data.remote.ArchiveApiService
+import com.example.lma.data.remote.dto.MediaCaseCreateDto
+import com.example.lma.data.remote.dto.MediaCaseUpdateDto
+import com.example.lma.data.remote.dto.RecoveryStatusUpdateDto
 import com.example.lma.model.MediaCase
 import com.example.lma.model.RecoveryEvent
 import com.example.lma.model.RecoveryStatus
-import kotlinx.coroutines.flow.Flow
+import retrofit2.HttpException
 
 class ArchiveRepository(
-    private val database: ArchiveDatabase
+    private val api: ArchiveApiService
 ) {
 
-    private val dao = database.archiveDao()
+    private fun com.example.lma.data.remote.dto.MediaCaseDto.toModel() =
+        MediaCase(
+            id = id,
+            title = title,
+            description = description,
+            category = category,
+            lastKnownYear = lastKnownYear,
+            recoveryStatus = recoveryStatus,
+            sourceUrl = sourceUrl,
+            isBookmarked = isBookmarked
+        )
 
-    val cases: Flow<List<MediaCase>> =
-        dao.observeAllCases()
+    private fun com.example.lma.data.remote.dto.RecoveryEventDto.toModel() =
+        RecoveryEvent(
+            id = id,
+            mediaCaseId = mediaCaseId,
+            previousStatus = previousStatus,
+            newStatus = newStatus,
+            note = note,
+            createdAt = createdAt
+        )
 
-    val recoveryEvents: Flow<List<RecoveryEvent>> =
-        dao.observeAllRecoveryEvents()
+    suspend fun getAllCases(): List<MediaCase> =
+        api.getAllCases().map { it.toModel() }
 
     suspend fun getCaseById(id: Int): MediaCase? {
-        return dao.getCaseById(id)
+        return try {
+            api.getCase(id).toModel()
+        } catch (e: HttpException) {
+            if (e.code() == 404) null else throw e
+        }
     }
 
-    suspend fun addCase(mediaCase: MediaCase) {
-        dao.insertCase(mediaCase)
+    suspend fun addCase(mediaCase: MediaCase): MediaCase {
+        return api.createCase(
+            MediaCaseCreateDto(
+                title = mediaCase.title,
+                description = mediaCase.description,
+                category = mediaCase.category,
+                lastKnownYear = mediaCase.lastKnownYear,
+                recoveryStatus = mediaCase.recoveryStatus,
+                sourceUrl = mediaCase.sourceUrl
+            )
+        ).toModel()
     }
 
-    suspend fun updateCase(mediaCase: MediaCase) {
-        dao.updateCase(mediaCase)
+    suspend fun updateCase(mediaCase: MediaCase): MediaCase {
+        return api.updateCase(
+            id = mediaCase.id,
+            request = MediaCaseUpdateDto(
+                title = mediaCase.title,
+                description = mediaCase.description,
+                category = mediaCase.category,
+                lastKnownYear = mediaCase.lastKnownYear,
+                recoveryStatus = mediaCase.recoveryStatus,
+                sourceUrl = mediaCase.sourceUrl,
+                isBookmarked = mediaCase.isBookmarked
+            )
+        ).toModel()
     }
 
     suspend fun deleteCase(id: Int) {
-        dao.deleteCaseById(id)
+        val response = api.deleteCase(id)
+
+        if (!response.isSuccessful) {
+            throw HttpException(response)
+        }
     }
 
-    suspend fun toggleBookmark(id: Int) {
-        dao.toggleBookmark(id)
-    }
+    suspend fun toggleBookmark(id: Int): MediaCase =
+        api.toggleBookmark(id).toModel()
+
+    suspend fun getAllRecoveryEvents(): List<RecoveryEvent> =
+        api.getAllRecoveryEvents().map { it.toModel() }
+
+    suspend fun getRecoveryHistory(id: Int): List<RecoveryEvent> =
+        api.getRecoveryHistory(id).map { it.toModel() }
 
     suspend fun updateRecoveryStatus(
         id: Int,
@@ -44,45 +97,39 @@ class ArchiveRepository(
         note: String = ""
     ): RecoveryStatusUpdateResult {
 
-        return database.withTransaction {
+        val currentCase = getCaseById(id)
+            ?: return RecoveryStatusUpdateResult.CaseNotFound
 
-            val currentCase = dao.getCaseById(id)
-                ?: return@withTransaction RecoveryStatusUpdateResult.CaseNotFound
+        val currentStatus = currentCase.recoveryStatus
 
-            val previousStatus = currentCase.recoveryStatus
+        if (currentStatus == newStatus) {
+            return RecoveryStatusUpdateResult.NoChange
+        }
 
-            if (previousStatus == newStatus) {
-                return@withTransaction RecoveryStatusUpdateResult.NoChange
-            }
-
-            if (!previousStatus.canTransitionTo(newStatus)) {
-                return@withTransaction RecoveryStatusUpdateResult.InvalidTransition(
-                    currentStatus = previousStatus,
-                    requestedStatus = newStatus
-                )
-            }
-
-            dao.updateRecoveryStatus(id, newStatus)
-
-            dao.insertRecoveryEvent(
-                RecoveryEvent(
-                    mediaCaseId = id,
-                    previousStatus = previousStatus,
+        return try {
+            val result = api.updateRecoveryStatus(
+                id = id,
+                request = RecoveryStatusUpdateDto(
                     newStatus = newStatus,
-                    note = note.trim()
+                    note = note.ifBlank { null }
                 )
             )
 
             RecoveryStatusUpdateResult.Success(
-                previousStatus = previousStatus,
-                newStatus = newStatus
+                previousStatus = result.previousStatus,
+                newStatus = result.newStatus
             )
-        }
-    }
+        } catch (e: HttpException) {
+            when (e.code()) {
+                404 -> RecoveryStatusUpdateResult.CaseNotFound
 
-    fun observeRecoveryHistory(
-        caseId: Int
-    ): Flow<List<RecoveryEvent>> {
-        return dao.observeRecoveryHistory(caseId)
+                400 -> RecoveryStatusUpdateResult.InvalidTransition(
+                    currentStatus = currentStatus,
+                    requestedStatus = newStatus
+                )
+
+                else -> throw e
+            }
+        }
     }
 }

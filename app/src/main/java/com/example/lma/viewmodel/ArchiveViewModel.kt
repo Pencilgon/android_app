@@ -1,11 +1,11 @@
 package com.example.lma.viewmodel
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.lma.data.ArchiveDatabase
 import com.example.lma.data.ArchiveRepository
 import com.example.lma.data.RecoveryStatusUpdateResult
+import com.example.lma.data.remote.dto.MediaCaseCreateDto
+import com.example.lma.data.remote.dto.MediaCaseUpdateDto
 import com.example.lma.model.MediaCase
 import com.example.lma.model.MediaCategory
 import com.example.lma.model.RecoveryEvent
@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
+import java.io.IOException
 
 data class ArchiveUiState(
     val cases: List<MediaCase> = emptyList(),
@@ -28,7 +30,6 @@ data class ArchiveUiState(
     val successMessage: String? = null,
     val saveCompleted: Boolean = false
 ) {
-
     val filteredCases: List<MediaCase>
         get() = cases.filter { mediaCase ->
             val matchesQuery =
@@ -65,39 +66,50 @@ data class ArchiveUiState(
         get() = cases.size
 }
 
-class ArchiveViewModel(application: Application) :
-    AndroidViewModel(application) {
-
-    private val database =
-        ArchiveDatabase.getDatabase(application)
-
-    private val repository =
-        ArchiveRepository(database)
+class ArchiveViewModel(
+    private val repository: ArchiveRepository
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ArchiveUiState())
-
     val uiState = _uiState.asStateFlow()
 
     init {
+        refreshCases()
+        loadRecoveryEvents()
+    }
+
+    fun refreshCases() {
         viewModelScope.launch {
-            repository.cases.collect { cases ->
-                _uiState.update { currentState ->
-                    currentState.copy(
+            _uiState.update {
+                it.copy(isLoading = true, errorMessage = null)
+            }
+
+            try {
+                val cases = repository.getAllCases()
+
+                _uiState.update {
+                    it.copy(
                         cases = cases,
-                        isLoading = false
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = getErrorMessage(e)
                     )
                 }
             }
         }
+    }
 
-        viewModelScope.launch {
-            repository.recoveryEvents.collect { events ->
-                _uiState.update { currentState ->
-                    currentState.copy(
-                        recoveryEvents = events
-                    )
-                }
-            }
+    private suspend fun refreshCasesAfterAction() {
+        val cases = repository.getAllCases()
+
+        _uiState.update {
+            it.copy(cases = cases)
         }
     }
 
@@ -116,6 +128,16 @@ class ArchiveViewModel(application: Application) :
     fun updateStatusFilter(status: RecoveryStatus?) {
         _uiState.update {
             it.copy(selectedStatus = status)
+        }
+    }
+
+    fun clearFilters() {
+        _uiState.update {
+            it.copy(
+                searchQuery = "",
+                selectedCategory = null,
+                selectedStatus = null
+            )
         }
     }
 
@@ -139,28 +161,48 @@ class ArchiveViewModel(application: Application) :
             _uiState.update {
                 it.copy(
                     errorMessage = "Title and description are required.",
-                    successMessage = null
+                    successMessage = null,
+                    saveCompleted = false
                 )
             }
             return
         }
 
+        val request = MediaCaseCreateDto(
+            title = cleanTitle,
+            description = cleanDescription,
+            category = category,
+            lastKnownYear = lastKnownYear,
+            recoveryStatus = RecoveryStatus.LOST,
+            sourceUrl = sourceUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        )
+
         viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    successMessage = null,
+                    saveCompleted = false
+                )
+            }
+
             try {
                 repository.addCase(
                     MediaCase(
                         id = 0,
-                        title = cleanTitle,
-                        description = cleanDescription,
-                        category = category,
-                        lastKnownYear = lastKnownYear,
-                        recoveryStatus = RecoveryStatus.LOST,
-                        sourceUrl = sourceUrl
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() },
+                        title = request.title,
+                        description = request.description,
+                        category = request.category,
+                        lastKnownYear = request.lastKnownYear,
+                        recoveryStatus = request.recoveryStatus,
+                        sourceUrl = request.sourceUrl,
                         isBookmarked = false
                     )
                 )
+
+                refreshCasesAfterAction()
 
                 _uiState.update {
                     it.copy(
@@ -175,8 +217,9 @@ class ArchiveViewModel(application: Application) :
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
-                        errorMessage = "Failed to save case: ${e.message}",
-                        successMessage = null
+                        errorMessage = "Failed to save case: ${getErrorMessage(e)}",
+                        successMessage = null,
+                        saveCompleted = false
                     )
                 }
             }
@@ -198,37 +241,48 @@ class ArchiveViewModel(application: Application) :
             _uiState.update {
                 it.copy(
                     errorMessage = "Title and description are required.",
-                    successMessage = null
+                    successMessage = null,
+                    saveCompleted = false
                 )
             }
             return
         }
 
-        viewModelScope.launch {
-            try {
-                val existingCase = repository.getCaseById(id)
+        val existingCase = getCaseById(id)
 
-                if (existingCase == null) {
-                    _uiState.update {
-                        it.copy(
-                            errorMessage = "Case not found.",
-                            successMessage = null
-                        )
-                    }
-                    return@launch
-                }
-
-                repository.updateCase(
-                    existingCase.copy(
-                        title = cleanTitle,
-                        description = cleanDescription,
-                        category = category,
-                        lastKnownYear = lastKnownYear,
-                        sourceUrl = sourceUrl
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() }
-                    )
+        if (existingCase == null) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Case not found.",
+                    successMessage = null,
+                    saveCompleted = false
                 )
+            }
+            return
+        }
+
+        val updatedCase = existingCase.copy(
+            title = cleanTitle,
+            description = cleanDescription,
+            category = category,
+            lastKnownYear = lastKnownYear,
+            sourceUrl = sourceUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        )
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    successMessage = null,
+                    saveCompleted = false
+                )
+            }
+
+            try {
+                repository.updateCase(updatedCase)
+                refreshCasesAfterAction()
 
                 _uiState.update {
                     it.copy(
@@ -240,8 +294,9 @@ class ArchiveViewModel(application: Application) :
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
-                        errorMessage = "Failed to update case: ${e.message}",
-                        successMessage = null
+                        errorMessage = "Failed to update case: ${getErrorMessage(e)}",
+                        successMessage = null,
+                        saveCompleted = false
                     )
                 }
             }
@@ -252,6 +307,7 @@ class ArchiveViewModel(application: Application) :
         viewModelScope.launch {
             try {
                 repository.deleteCase(id)
+                refreshCasesAfterAction()
 
                 _uiState.update {
                     it.copy(
@@ -262,7 +318,7 @@ class ArchiveViewModel(application: Application) :
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
-                        errorMessage = "Failed to delete case: ${e.message}",
+                        errorMessage = "Failed to delete case: ${getErrorMessage(e)}",
                         successMessage = null
                     )
                 }
@@ -285,6 +341,9 @@ class ArchiveViewModel(application: Application) :
 
                 when (result) {
                     is RecoveryStatusUpdateResult.Success -> {
+                        refreshCasesAfterAction()
+                        loadRecoveryEvents()
+
                         _uiState.update {
                             it.copy(
                                 errorMessage = null,
@@ -330,7 +389,8 @@ class ArchiveViewModel(application: Application) :
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
-                        errorMessage = "Failed to update status: ${e.message}",
+                        errorMessage =
+                            "Failed to update status: ${getErrorMessage(e)}",
                         successMessage = null
                     )
                 }
@@ -342,8 +402,46 @@ class ArchiveViewModel(application: Application) :
         viewModelScope.launch {
             try {
                 repository.toggleBookmark(id)
-            } catch (_: Exception) {
-                // Bookmark changes do not display notifications.
+                refreshCasesAfterAction()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage =
+                            "Failed to update bookmark: ${getErrorMessage(e)}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadRecoveryEvents() {
+        viewModelScope.launch {
+            try {
+                val events = repository.getAllRecoveryEvents()
+
+                _uiState.update {
+                    it.copy(recoveryEvents = events)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = getErrorMessage(e))
+                }
+            }
+        }
+    }
+
+    fun loadRecoveryHistory(caseId: Int) {
+        viewModelScope.launch {
+            try {
+                val events = repository.getRecoveryHistory(caseId)
+
+                _uiState.update {
+                    it.copy(recoveryEvents = events)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = getErrorMessage(e))
+                }
             }
         }
     }
@@ -363,6 +461,19 @@ class ArchiveViewModel(application: Application) :
     fun clearSaveCompleted() {
         _uiState.update {
             it.copy(saveCompleted = false)
+        }
+    }
+
+    private fun getErrorMessage(e: Exception): String {
+        return when (e) {
+            is IOException ->
+                "Cannot connect to the server. Check your connection and backend."
+
+            is HttpException ->
+                "Server error: ${e.code()} ${e.message()}"
+
+            else ->
+                e.localizedMessage ?: "An unexpected error occurred."
         }
     }
 }
