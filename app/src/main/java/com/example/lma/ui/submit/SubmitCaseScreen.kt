@@ -29,15 +29,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.lma.model.MediaCategory
 import com.example.lma.viewmodel.ArchiveViewModel
+import com.example.lma.viewmodel.AuthState
+import com.example.lma.viewmodel.AuthViewModel
 
 @Composable
 fun SubmitCaseScreen(
     viewModel: ArchiveViewModel,
+    authViewModel: AuthViewModel,
     onBack: () -> Unit,
     onSubmitted: () -> Unit,
+    onLoginClick: () -> Unit,
     caseId: Int? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
+
+    val isAuthenticated = authUiState.authState is AuthState.Authenticated
 
     val existingCase = caseId?.let {
         viewModel.getCaseById(it)
@@ -52,9 +59,7 @@ fun SubmitCaseScreen(
     }
 
     var selectedCategory by rememberSaveable(caseId) {
-        mutableStateOf(
-            existingCase?.category ?: MediaCategory.OTHER
-        )
+        mutableStateOf(existingCase?.category ?: MediaCategory.OTHER)
     }
 
     var year by rememberSaveable(caseId) {
@@ -104,6 +109,45 @@ fun SubmitCaseScreen(
 
     val isEditing = caseId != null
 
+    if (!isAuthenticated) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = if (isEditing) "Sign in to edit this case" else "Sign in to submit a case",
+                style = MaterialTheme.typography.headlineMedium
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "An account is required to contribute to the archive.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Button(
+                onClick = onLoginClick,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Sign in")
+            }
+
+            OutlinedButton(
+                onClick = onBack,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Back")
+            }
+        }
+
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -112,11 +156,7 @@ fun SubmitCaseScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = if (isEditing) {
-                "Edit Media Case"
-            } else {
-                "Submit a Lost Media Case"
-            },
+            text = if (isEditing) "Edit Media Case" else "Submit a Lost Media Case",
             style = MaterialTheme.typography.headlineMedium
         )
 
@@ -190,9 +230,7 @@ fun SubmitCaseScreen(
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = selectedCategory.displayName
-                )
+                Text(selectedCategory.displayName)
             }
 
             DropdownMenu(
@@ -282,23 +320,20 @@ fun SubmitCaseScreen(
                     titleError = title.isBlank()
                     descriptionError = description.isBlank()
 
-                    yearError =
-                        year.isNotBlank() &&
-                                (
-                                        year.toIntOrNull() == null ||
-                                                year.toIntOrNull() !in 1..9999
-                                        )
+                    yearError = year.isNotBlank() &&
+                            (
+                                    year.toIntOrNull() == null ||
+                                            year.toIntOrNull() !in 1..9999
+                                    )
 
-                    urlError =
-                        sourceUrl.isNotBlank() &&
-                                !sourceUrl.startsWith("http://", ignoreCase = true) &&
-                                !sourceUrl.startsWith("https://", ignoreCase = true)
+                    urlError = sourceUrl.isNotBlank() &&
+                            !sourceUrl.startsWith("http://", ignoreCase = true) &&
+                            !sourceUrl.startsWith("https://", ignoreCase = true)
 
-                    val isValid =
-                        !titleError &&
-                                !descriptionError &&
-                                !yearError &&
-                                !urlError
+                    val isValid = !titleError &&
+                            !descriptionError &&
+                            !yearError &&
+                            !urlError
 
                     if (isValid) {
                         val parsedYear = year.toIntOrNull()
@@ -326,11 +361,7 @@ fun SubmitCaseScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = if (isEditing) {
-                        "Save Changes"
-                    } else {
-                        "Submit Case"
-                    }
+                    if (isEditing) "Save Changes" else "Submit Case"
                 )
             }
         }

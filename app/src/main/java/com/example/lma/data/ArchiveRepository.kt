@@ -1,5 +1,9 @@
 package com.example.lma.data
 
+import com.example.lma.data.local.dao.MediaCaseDao
+import com.example.lma.data.local.dao.RecoveryEventDao
+import com.example.lma.data.local.toEntity
+import com.example.lma.data.local.toModel
 import com.example.lma.data.remote.ArchiveApiService
 import com.example.lma.data.remote.dto.MediaCaseCreateDto
 import com.example.lma.data.remote.dto.MediaCaseUpdateDto
@@ -7,47 +11,60 @@ import com.example.lma.data.remote.dto.RecoveryStatusUpdateDto
 import com.example.lma.model.MediaCase
 import com.example.lma.model.RecoveryEvent
 import com.example.lma.model.RecoveryStatus
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import retrofit2.HttpException
+import java.io.IOException
 
 class ArchiveRepository(
-    private val api: ArchiveApiService
+    private val api: ArchiveApiService,
+    private val mediaCaseDao: MediaCaseDao,
+    private val recoveryEventDao: RecoveryEventDao
 ) {
 
-    private fun com.example.lma.data.remote.dto.MediaCaseDto.toModel() =
-        MediaCase(
-            id = id,
-            title = title,
-            description = description,
-            category = category,
-            lastKnownYear = lastKnownYear,
-            recoveryStatus = recoveryStatus,
-            sourceUrl = sourceUrl,
-            isBookmarked = isBookmarked
-        )
+    fun observeCases(): Flow<List<MediaCase>> =
+        mediaCaseDao.getAllCases().map { entities ->
+            entities.map { it.toModel() }
+        }
 
-    private fun com.example.lma.data.remote.dto.RecoveryEventDto.toModel() =
-        RecoveryEvent(
-            id = id,
-            mediaCaseId = mediaCaseId,
-            previousStatus = previousStatus,
-            newStatus = newStatus,
-            note = note,
-            createdAt = createdAt
-        )
+    fun observeRecoveryEvents(): Flow<List<RecoveryEvent>> =
+        recoveryEventDao.getAllEvents().map { entities ->
+            entities.map { it.toModel() }
+        }
 
-    suspend fun getAllCases(): List<MediaCase> =
-        api.getAllCases().map { it.toModel() }
+    fun observeRecoveryHistory(caseId: Int): Flow<List<RecoveryEvent>> =
+        recoveryEventDao.getEventsForCase(caseId).map { entities ->
+            entities.map { it.toModel() }
+        }
+
+    suspend fun getAllCases(): List<MediaCase> {
+        return try {
+            val remoteCases = api.getAllCases()
+
+            mediaCaseDao.insertCases(
+                remoteCases.map { it.toEntity() }
+            )
+
+            remoteCases.map { it.toEntity().toModel() }
+        } catch (e: IOException) {
+            mediaCaseDao.getAllCasesOnce().map { it.toModel() }
+        }
+    }
 
     suspend fun getCaseById(id: Int): MediaCase? {
         return try {
-            api.getCase(id).toModel()
+            val remoteCase = api.getCase(id)
+            mediaCaseDao.insertCase(remoteCase.toEntity())
+            remoteCase.toEntity().toModel()
+        } catch (e: IOException) {
+            mediaCaseDao.getCaseById(id)?.toModel()
         } catch (e: HttpException) {
             if (e.code() == 404) null else throw e
         }
     }
 
     suspend fun addCase(mediaCase: MediaCase): MediaCase {
-        return api.createCase(
+        val createdCase = api.createCase(
             MediaCaseCreateDto(
                 title = mediaCase.title,
                 description = mediaCase.description,
@@ -56,11 +73,15 @@ class ArchiveRepository(
                 recoveryStatus = mediaCase.recoveryStatus,
                 sourceUrl = mediaCase.sourceUrl
             )
-        ).toModel()
+        )
+
+        mediaCaseDao.insertCase(createdCase.toEntity())
+
+        return createdCase.toEntity().toModel()
     }
 
     suspend fun updateCase(mediaCase: MediaCase): MediaCase {
-        return api.updateCase(
+        val updatedCase = api.updateCase(
             id = mediaCase.id,
             request = MediaCaseUpdateDto(
                 title = mediaCase.title,
@@ -71,7 +92,11 @@ class ArchiveRepository(
                 sourceUrl = mediaCase.sourceUrl,
                 isBookmarked = mediaCase.isBookmarked
             )
-        ).toModel()
+        )
+
+        mediaCaseDao.insertCase(updatedCase.toEntity())
+
+        return updatedCase.toEntity().toModel()
     }
 
     suspend fun deleteCase(id: Int) {
@@ -80,16 +105,67 @@ class ArchiveRepository(
         if (!response.isSuccessful) {
             throw HttpException(response)
         }
+
+        mediaCaseDao.deleteCaseById(id)
+        recoveryEventDao.deleteEventsForCase(id)
     }
 
-    suspend fun toggleBookmark(id: Int): MediaCase =
-        api.toggleBookmark(id).toModel()
+    suspend fun toggleBookmark(id: Int): MediaCase {
+        val currentCase = getCaseById(id)
+            ?: throw NoSuchElementException("Media case not found")
 
-    suspend fun getAllRecoveryEvents(): List<RecoveryEvent> =
-        api.getAllRecoveryEvents().map { it.toModel() }
+        val response = if (currentCase.isBookmarked) {
+            api.removeBookmark(id)
+        } else {
+            api.addBookmark(id)
+        }
 
-    suspend fun getRecoveryHistory(id: Int): List<RecoveryEvent> =
-        api.getRecoveryHistory(id).map { it.toModel() }
+        val updatedCase = currentCase.copy(
+            isBookmarked = response.isBookmarked
+        )
+
+        mediaCaseDao.insertCase(updatedCase.toEntity())
+
+        return updatedCase
+    }
+
+    suspend fun getAllRecoveryEvents(): List<RecoveryEvent> {
+        return try {
+            val remoteEvents = api.getAllRecoveryEvents()
+
+            recoveryEventDao.insertEvents(
+                remoteEvents.map { it.toEntity() }
+            )
+
+            remoteEvents.map { it.toEntity().toModel() }
+        } catch (e: IOException) {
+            recoveryEventDao.getAllEventsOnce().map { it.toModel() }
+        }
+    }
+
+    suspend fun getRecoveryHistory(id: Int): List<RecoveryEvent> {
+        return try {
+            val remoteEvents = api.getRecoveryHistory(id)
+
+            recoveryEventDao.insertEvents(
+                remoteEvents.map { it.toEntity() }
+            )
+
+            remoteEvents.map { it.toEntity().toModel() }
+        } catch (e: IOException) {
+            recoveryEventDao.getEventsForCaseOnce(id).map { it.toModel() }
+        }
+    }
+
+    suspend fun syncArchiveCases(): List<Int> {
+        val remoteCases = api.getAllCases()
+
+        mediaCaseDao.insertCases(
+            remoteCases.map { it.toEntity() }
+        )
+
+        return remoteCases.map { it.id }
+    }
 
     suspend fun updateRecoveryStatus(
         id: Int,
@@ -114,6 +190,12 @@ class ArchiveRepository(
                     note = note.ifBlank { null }
                 )
             )
+
+            val updatedCase = currentCase.copy(
+                recoveryStatus = result.newStatus
+            )
+
+            mediaCaseDao.insertCase(updatedCase.toEntity())
 
             RecoveryStatusUpdateResult.Success(
                 previousStatus = result.previousStatus,

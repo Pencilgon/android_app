@@ -5,13 +5,15 @@ import androidx.lifecycle.viewModelScope
 import com.example.lma.data.ArchiveRepository
 import com.example.lma.data.RecoveryStatusUpdateResult
 import com.example.lma.data.remote.dto.MediaCaseCreateDto
-import com.example.lma.data.remote.dto.MediaCaseUpdateDto
 import com.example.lma.model.MediaCase
 import com.example.lma.model.MediaCategory
 import com.example.lma.model.RecoveryEvent
 import com.example.lma.model.RecoveryStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
@@ -20,11 +22,9 @@ import java.io.IOException
 data class ArchiveUiState(
     val cases: List<MediaCase> = emptyList(),
     val recoveryEvents: List<RecoveryEvent> = emptyList(),
-
     val searchQuery: String = "",
     val selectedCategory: MediaCategory? = null,
     val selectedStatus: RecoveryStatus? = null,
-
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val successMessage: String? = null,
@@ -73,28 +73,49 @@ class ArchiveViewModel(
     private val _uiState = MutableStateFlow(ArchiveUiState())
     val uiState = _uiState.asStateFlow()
 
+    private var casesObservationJob: Job? = null
+    private var recoveryEventsObservationJob: Job? = null
+
     init {
+        observeCases()
         refreshCases()
         loadRecoveryEvents()
+    }
+
+    private fun observeCases() {
+        casesObservationJob = viewModelScope.launch {
+            repository.observeCases().collect { cases ->
+                _uiState.update {
+                    it.copy(
+                        cases = cases,
+                        isLoading = false
+                    )
+                }
+            }
+        }
     }
 
     fun refreshCases() {
         viewModelScope.launch {
             _uiState.update {
-                it.copy(isLoading = true, errorMessage = null)
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null
+                )
             }
 
             try {
-                val cases = repository.getAllCases()
+                repository.getAllCases()
 
                 _uiState.update {
                     it.copy(
-                        cases = cases,
                         isLoading = false,
                         errorMessage = null
                     )
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -106,11 +127,7 @@ class ArchiveViewModel(
     }
 
     private suspend fun refreshCasesAfterAction() {
-        val cases = repository.getAllCases()
-
-        _uiState.update {
-            it.copy(cases = cases)
-        }
+        repository.getAllCases()
     }
 
     fun updateSearchQuery(query: String) {
@@ -215,6 +232,8 @@ class ArchiveViewModel(
                     )
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(
                         errorMessage = "Failed to save case: ${getErrorMessage(e)}",
@@ -292,6 +311,8 @@ class ArchiveViewModel(
                     )
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(
                         errorMessage = "Failed to update case: ${getErrorMessage(e)}",
@@ -316,6 +337,8 @@ class ArchiveViewModel(
                     )
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(
                         errorMessage = "Failed to delete case: ${getErrorMessage(e)}",
@@ -387,6 +410,8 @@ class ArchiveViewModel(
                     }
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(
                         errorMessage =
@@ -404,6 +429,8 @@ class ArchiveViewModel(
                 repository.toggleBookmark(id)
                 refreshCasesAfterAction()
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(
                         errorMessage =
@@ -415,14 +442,20 @@ class ArchiveViewModel(
     }
 
     fun loadRecoveryEvents() {
-        viewModelScope.launch {
-            try {
-                val events = repository.getAllRecoveryEvents()
+        recoveryEventsObservationJob?.cancel()
 
-                _uiState.update {
-                    it.copy(recoveryEvents = events)
+        recoveryEventsObservationJob = viewModelScope.launch {
+            try {
+                repository.getAllRecoveryEvents()
+
+                repository.observeRecoveryEvents().collect { events ->
+                    _uiState.update {
+                        it.copy(recoveryEvents = events)
+                    }
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(errorMessage = getErrorMessage(e))
                 }
@@ -431,14 +464,20 @@ class ArchiveViewModel(
     }
 
     fun loadRecoveryHistory(caseId: Int) {
-        viewModelScope.launch {
-            try {
-                val events = repository.getRecoveryHistory(caseId)
+        recoveryEventsObservationJob?.cancel()
 
-                _uiState.update {
-                    it.copy(recoveryEvents = events)
+        recoveryEventsObservationJob = viewModelScope.launch {
+            try {
+                repository.getRecoveryHistory(caseId)
+
+                repository.observeRecoveryHistory(caseId).collect { events ->
+                    _uiState.update {
+                        it.copy(recoveryEvents = events)
+                    }
                 }
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
+
                 _uiState.update {
                     it.copy(errorMessage = getErrorMessage(e))
                 }

@@ -30,10 +30,15 @@ interface ArchiveApiService {
         @Path("case_id") id: Int
     ): Response<Unit>
 
-    @PATCH("media-cases/{case_id}/bookmark")
-    suspend fun toggleBookmark(
+    @PUT("media-cases/{case_id}/bookmark")
+    suspend fun addBookmark(
         @Path("case_id") id: Int
-    ): MediaCaseDto
+    ): BookmarkResponseDto
+
+    @DELETE("media-cases/{case_id}/bookmark")
+    suspend fun removeBookmark(
+        @Path("case_id") id: Int
+    ): BookmarkResponseDto
 
     @GET("media-cases/category/{category}")
     suspend fun getCasesByCategory(

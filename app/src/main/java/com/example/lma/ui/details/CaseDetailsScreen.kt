@@ -29,9 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.lma.viewmodel.ArchiveViewModel
-import com.example.lma.ui.components.StatusChip
 import com.example.lma.model.RecoveryStatus
+import com.example.lma.ui.components.StatusChip
+import com.example.lma.viewmodel.ArchiveViewModel
+import com.example.lma.viewmodel.AuthState
+import com.example.lma.viewmodel.AuthViewModel
 import java.text.DateFormat
 import java.util.Date
 
@@ -40,10 +42,15 @@ import java.util.Date
 fun CaseDetailsScreen(
     caseId: Int,
     viewModel: ArchiveViewModel,
+    authViewModel: AuthViewModel,
     onBack: () -> Unit,
+    onLoginClick: () -> Unit,
     onEditClick: (Int) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
+
+    val isAuthenticated = authUiState.authState is AuthState.Authenticated
 
     val mediaCase = uiState.cases.find {
         it.id == caseId
@@ -81,9 +88,7 @@ fun CaseDetailsScreen(
                 style = MaterialTheme.typography.headlineMedium
             )
 
-            Text(
-                text = "This case may have been deleted."
-            )
+            Text("This case may have been deleted.")
 
             Button(onClick = onBack) {
                 Text("Go Back")
@@ -111,9 +116,7 @@ fun CaseDetailsScreen(
             style = MaterialTheme.typography.headlineMedium
         )
 
-        StatusChip(
-            status = mediaCase.recoveryStatus
-        )
+        StatusChip(status = mediaCase.recoveryStatus)
 
         DetailSection(
             title = "Category",
@@ -137,12 +140,16 @@ fun CaseDetailsScreen(
 
         OutlinedButton(
             onClick = {
-                viewModel.toggleBookmark(caseId)
+                if (isAuthenticated) {
+                    viewModel.toggleBookmark(caseId)
+                } else {
+                    onLoginClick()
+                }
             },
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = if (mediaCase.isBookmarked) {
+                if (mediaCase.isBookmarked) {
                     "★ Remove from Watchlist"
                 } else {
                     "☆ Add to Watchlist"
@@ -150,50 +157,49 @@ fun CaseDetailsScreen(
             )
         }
 
-        Text(
-            text = "Update Recovery Status",
-            style = MaterialTheme.typography.titleLarge
-        )
-
-        Text(
-            text = "Choose the next valid recovery stage.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        ExposedDropdownMenuBox(
-            expanded = statusMenuExpanded,
-            onExpandedChange = {
-                statusMenuExpanded = !statusMenuExpanded
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedTextField(
-                value = mediaCase.recoveryStatus.displayName,
-                onValueChange = {},
-                readOnly = true,
-                label = {
-                    Text("Current Recovery Status")
-                },
-                trailingIcon = {
-                    ExposedDropdownMenuDefaults.TrailingIcon(
-                        expanded = statusMenuExpanded
-                    )
-                },
-                modifier = Modifier
-                    .menuAnchor()
-                    .fillMaxWidth()
+        if (isAuthenticated) {
+            Text(
+                text = "Update Recovery Status",
+                style = MaterialTheme.typography.titleLarge
             )
 
-            ExposedDropdownMenu(
+            Text(
+                text = "Choose the next valid recovery stage.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            ExposedDropdownMenuBox(
                 expanded = statusMenuExpanded,
-                onDismissRequest = {
-                    statusMenuExpanded = false
-                }
+                onExpandedChange = {
+                    statusMenuExpanded = !statusMenuExpanded
+                },
+                modifier = Modifier.fillMaxWidth()
             ) {
-                mediaCase.recoveryStatus
-                    .allowedNextStatuses()
-                    .forEach { status ->
+                OutlinedTextField(
+                    value = mediaCase.recoveryStatus.displayName,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = {
+                        Text("Current Recovery Status")
+                    },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(
+                            expanded = statusMenuExpanded
+                        )
+                    },
+                    modifier = Modifier
+                        .menuAnchor()
+                        .fillMaxWidth()
+                )
+
+                ExposedDropdownMenu(
+                    expanded = statusMenuExpanded,
+                    onDismissRequest = {
+                        statusMenuExpanded = false
+                    }
+                ) {
+                    mediaCase.recoveryStatus.allowedNextStatuses().forEach { status ->
                         DropdownMenuItem(
                             text = {
                                 Text(status.displayName)
@@ -205,6 +211,19 @@ fun CaseDetailsScreen(
                             }
                         )
                     }
+                }
+            }
+        } else {
+            Text(
+                text = "Sign in to update recovery information.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+
+            Button(
+                onClick = onLoginClick,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Sign in")
             }
         }
 
@@ -221,8 +240,7 @@ fun CaseDetailsScreen(
                 )
             ) {
                 Text(
-                    text = "No recovery status changes recorded yet. " +
-                            "Updates to this case will appear here.",
+                    text = "No recovery status changes recorded yet. Updates to this case will appear here.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(16.dp)
                 )
@@ -273,25 +291,27 @@ fun CaseDetailsScreen(
             }
         }
 
-        Button(
-            onClick = {
-                onEditClick(caseId)
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Edit Case")
-        }
+        if (isAuthenticated) {
+            Button(
+                onClick = {
+                    onEditClick(caseId)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Edit Case")
+            }
 
-        OutlinedButton(
-            onClick = {
-                showDeleteDialog = true
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "Delete Case",
-                color = MaterialTheme.colorScheme.error
-            )
+            OutlinedButton(
+                onClick = {
+                    showDeleteDialog = true
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Delete Case",
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
         }
 
         TextButton(
@@ -316,8 +336,7 @@ fun CaseDetailsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Change recovery status to " +
-                                "${pendingStatus!!.displayName}?"
+                        text = "Change recovery status to ${pendingStatus!!.displayName}?"
                     )
 
                     OutlinedTextField(
@@ -379,9 +398,7 @@ fun CaseDetailsScreen(
             },
             text = {
                 Text(
-                    "Are you sure you want to delete " +
-                            "\"${mediaCase.title}\"? " +
-                            "This will also delete its recovery history."
+                    "Are you sure you want to delete \"${mediaCase.title}\"? This will also delete its recovery history."
                 )
             },
             confirmButton = {

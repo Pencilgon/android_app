@@ -61,4 +61,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.gson)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.work.runtime.ktx)
 }

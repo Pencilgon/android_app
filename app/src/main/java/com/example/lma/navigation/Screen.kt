@@ -9,12 +9,16 @@ sealed class Screen(val route: String) {
     data object Watchlist : Screen("watchlist")
 
     data object CaseDetails : Screen("case_details/{caseId}") {
-        fun createRoute(caseId: Int): String {
-            return "case_details/$caseId"
-        }
+        fun createRoute(caseId: Int): String = "case_details/$caseId"
     }
 
     data object EditCase : Screen("edit_case/{caseId}") {
         fun createRoute(caseId: Int): String = "edit_case/$caseId"
     }
+
+    data object Login : Screen("login")
+
+    data object Register : Screen("register")
+
+    data object Profile : Screen("profile")
 }

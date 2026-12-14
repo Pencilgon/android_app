@@ -15,6 +15,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -31,15 +32,23 @@ import com.example.lma.model.MediaCategory
 import com.example.lma.model.RecoveryStatus
 import com.example.lma.ui.components.MediaCaseCard
 import com.example.lma.viewmodel.ArchiveViewModel
+import com.example.lma.viewmodel.AuthState
+import com.example.lma.viewmodel.AuthViewModel
 
 @Composable
 fun ArchiveScreen(
     viewModel: ArchiveViewModel,
+    authViewModel: AuthViewModel,
     onCaseClick: (Int) -> Unit,
     onSubmitClick: () -> Unit,
-    onWatchlistClick: () -> Unit
+    onWatchlistClick: () -> Unit,
+    onAccountClick: () -> Unit,
+    onLoginClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
+
+    val isAuthenticated = authUiState.authState is AuthState.Authenticated
 
     var categoryMenuExpanded by remember {
         mutableStateOf(false)
@@ -70,27 +79,40 @@ fun ArchiveScreen(
                 )
 
                 Text(
-                    text = "A catalogue of missing media, lost recordings, " +
-                            "and forgotten digital artefacts.",
+                    text = "A catalogue of missing media, lost recordings, and forgotten digital artefacts.",
                     style = MaterialTheme.typography.bodyMedium
                 )
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
-                        onClick = onSubmitClick,
-                        modifier = Modifier.weight(1f)
+                        onClick = {
+                            if (isAuthenticated) onSubmitClick() else onLoginClick()
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("＋ Submit case")
+                        Text("＋  Submit a case")
                     }
 
-                    TextButton(
-                        onClick = onWatchlistClick,
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("★ Watchlist")
+                        OutlinedButton(
+                            onClick = onWatchlistClick,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("★  Watchlist")
+                        }
+
+                        OutlinedButton(
+                            onClick = onAccountClick,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Account")
+                        }
                     }
                 }
             }
@@ -281,7 +303,11 @@ fun ArchiveScreen(
                                 onCaseClick(mediaCase.id)
                             },
                             onBookmarkClick = {
-                                viewModel.toggleBookmark(mediaCase.id)
+                                if (isAuthenticated) {
+                                    viewModel.toggleBookmark(mediaCase.id)
+                                } else {
+                                    onLoginClick()
+                                }
                             }
                         )
                     }
